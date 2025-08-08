@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bomb Pong</title>
+<style>
+    body {
+        background: #000;
+        color: white;
+        font-family: Arial, sans-serif;
+        text-align: center;
+        margin: 0;
+        overflow: hidden;
+    }
+    canvas {
+        display: block;
+        margin: auto;
+        background: #111;
+    }
+    #ui {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 15px;
+        align-items: center;
+    }
+    button {
+        padding: 6px 12px;
+        font-size: 14px;
+        cursor: pointer;
+    }
+</style>
+</head>
+<body>
+
+<div id="ui">
+    <button id="muteBtn">🔊 Sound</button>
+    <input type="color" id="paddleColor" value="#ffffff">
+    <label>Paddle Color</label>
+    <input type="color" id="ballColor" value="#ff0000">
+    <label>Ball Color</label>
+    <input type="file" id="bgUpload" accept="image/*">
+    <label>Background</label>
+</div>
+
+<canvas id="gameCanvas" width="800" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let paddleHeight = 100, paddleWidth = 10;
+let leftPaddleY = (canvas.height - paddleHeight) / 2;
+let rightPaddleY = (canvas.height - paddleHeight) / 2;
+let paddleSpeed = 7;
+let leftHealth = 3, rightHealth = 3;
+
+let ballX = canvas.width / 2, ballY = canvas.height / 2;
+let ballSpeedX = 5, ballSpeedY = 3, ballRadius = 10;
+let isBomb = false, bombTimer = 0;
+
+let leftScore = 0, rightScore = 0;
+let mute = false;
+
+let particles = [];
+let paddleColor = "#ffffff";
+let ballColor = "#ff0000";
+let bgImage = null;
+
+// Load sounds
+const bounceSound = new Audio("https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg");
+const bombSound = new Audio("https://actions.google.com/sounds/v1/explosions/explosion.ogg");
+
+// UI Handlers
+document.getElementById("muteBtn").onclick = () => {
+    mute = !mute;
+    document.getElementById("muteBtn").innerText = mute ? "🔇 Muted" : "🔊 Sound";
+};
+document.getElementById("paddleColor").oninput = e => paddleColor = e.target.value;
+document.getElementById("ballColor").oninput = e => ballColor = e.target.value;
+document.getElementById("bgUpload").onchange = e => {
+    const file = e.target.files[0];
+    if (file) {
+        const img = new Image();
+        img.onload = () => bgImage = img;
+        img.src = URL.createObjectURL(file);
+    }
+};
+
+// Keyboard controls
+let keys = {};
+document.addEventListener("keydown", e => keys[e.key] = true);
+document.addEventListener("keyup", e => keys[e.key] = false);
+
+function drawRect(x, y, w, h, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+}
+
+function drawCircle(x, y, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function resetBall(side) {
+    ballX = canvas.width / 2;
+    ballY = canvas.height / 2;
+    ballSpeedX = side === "left" ? -5 : 5;
+    ballSpeedY = 3;
+    isBomb = false;
+    bombTimer = 0;
+}
+
+function createExplosion(x, y) {
+    for (let i = 0; i < 30; i++) {
+        particles.push({
+            x: x,
+            y: y,
+            speedX: (Math.random() - 0.5) * 6,
+            speedY: (Math.random() - 0.5) * 6,
+            size: Math.random() * 4 + 2,
+            alpha: 1
+        });
+    }
+}
+
+function updateParticles() {
+    for (let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i];
+        p.x += p.speedX;
+        p.y += p.speedY;
+        p.alpha -= 0.02;
+        p.size *= 0.95;
+        if (p.alpha <= 0) particles.splice(i, 1);
+    }
+}
+
+function drawParticles() {
+    for (let p of particles) {
+        ctx.globalAlpha = p.alpha;
+        drawCircle(p.x, p.y, p.size, "orange");
+        ctx.globalAlpha = 1;
+    }
+}
+
+function gameLoop() {
+    // Background
+    if (bgImage) {
+        ctx.drawImage(bgImage, 0, 0, canvas.width, canvas.height);
+    } else {
+        drawRect(0, 0, canvas.width, canvas.height, "#111");
+    }
+
+    // Move paddles
+    if (keys["w"] && leftPaddleY > 0) leftPaddleY -= paddleSpeed;
+    if (keys["s"] && leftPaddleY < canvas.height - paddleHeight) leftPaddleY += paddleSpeed;
+    if (keys["ArrowUp"] && rightPaddleY > 0) rightPaddleY -= paddleSpeed;
+    if (keys["ArrowDown"] && rightPaddleY < canvas.height - paddleHeight) rightPaddleY += paddleSpeed;
+
+    // Move ball
+    ballX += ballSpeedX;
+    ballY += ballSpeedY;
+
+    // Bomb transformation
+    if (!isBomb && Math.random() < 0.001) {
+        isBomb = true;
+        bombTimer = 300; // frames
+    }
+
+    if (isBomb) {
+        bombTimer--;
+        if (bombTimer <= 0) isBomb = false;
+    }
+
+    // Collision top/bottom
+    if (ballY - ballRadius < 0 || ballY + ballRadius > canvas.height) {
+        ballSpeedY = -ballSpeedY;
+    }
+
+    // Collision paddles
+    if (ballX - ballRadius < paddleWidth &&
+        ballY > leftPaddleY && ballY < leftPaddleY + paddleHeight) {
+        ballSpeedX = -ballSpeedX;
+        if (isBomb) {
+            leftHealth--;
+            createExplosion(ballX, ballY);
+            if (!mute) bombSound.play();
+            if (leftHealth <= 0) {
+                rightScore++;
+                leftHealth = 3;
+                resetBall("right");
+            }
+        } else {
+            if (!mute) bounceSound.play();
+        }
+    }
+    if (ballX + ballRadius > canvas.width - paddleWidth &&
+        ballY > rightPaddleY && ballY < rightPaddleY + paddleHeight) {
+        ballSpeedX = -ballSpeedX;
+        if (isBomb) {
+            rightHealth--;
+            createExplosion(ballX, ballY);
+            if (!mute) bombSound.play();
+            if (rightHealth <= 0) {
+                leftScore++;
+                rightHealth = 3;
+                resetBall("left");
+            }
+        } else {
+            if (!mute) bounceSound.play();
+        }
+    }
+
+    // Miss ball
+    if (ballX + ballRadius < 0) {
+        rightScore++;
+        resetBall("right");
+    }
+    if (ballX - ballRadius > canvas.width) {
+        leftScore++;
+        resetBall("left");
+    }
+
+    // Draw paddles
+    drawRect(0, leftPaddleY, paddleWidth, paddleHeight, paddleColor);
+    drawRect(canvas.width - paddleWidth, rightPaddleY, paddleWidth, paddleHeight, paddleColor);
+
+    // Draw ball or bomb
+    if (isBomb) {
+        drawCircle(ballX, ballY, ballRadius, "red");
+        ctx.beginPath();
+        ctx.moveTo(ballX - 5, ballY - 5);
+        ctx.lineTo(ballX + 5, ballY + 5);
+        ctx.strokeStyle = "yellow";
+        ctx.stroke();
+    } else {
+        drawCircle(ballX, ballY, ballRadius, ballColor);
+    }
+
+    // Draw health
+    ctx.fillStyle = "white";
+    ctx.fillText(`P1 Health: ${leftHealth}`, 50, 20);
+    ctx.fillText(`P2 Health: ${rightHealth}`, canvas.width - 150, 20);
+
+    // Draw score
+    ctx.font = "20px Arial";
+    ctx.fillText(`${leftScore} : ${rightScore}`, canvas.width / 2 - 20, 20);
+
+    // Update & draw particles
+    updateParticles();
+    drawParticles();
+
+    requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
